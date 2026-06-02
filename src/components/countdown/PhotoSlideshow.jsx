@@ -1,27 +1,50 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Plus, X, ImagePlus } from 'lucide-react';
-
-const db = globalThis.__B44_DB__ || { auth:{ isAuthenticated: async()=>false, me: async()=>null }, entities:new Proxy({}, { get:()=>({ filter:async()=>[], get:async()=>null, create:async()=>({}), update:async()=>({}), delete:async()=>({}) }) }), integrations:{ Core:{ UploadFile:async()=>({ file_url:'' }) } } };
+import { db } from '@/lib/firebaseConfig';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 
 const SLIDE_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 
 export default function PhotoSlideshow() {
-  const [photos, setPhotos] = useState(() => {
-    try {
-      const saved = localStorage.getItem('couple_photos');
-      return saved ? JSON.parse(saved) : [];
-    } catch { return []; }
-  });
+  const [photos, setPhotos] = useState([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [showModal, setShowModal] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const fileInputRef = useRef(null);
 
-  // Save to localStorage whenever photos change
+  // Load photos from Firestore on mount
   useEffect(() => {
-    localStorage.setItem('couple_photos', JSON.stringify(photos));
-  }, [photos]);
+    loadPhotos();
+  }, []);
+
+  async function loadPhotos() {
+    try {
+      const photosRef = doc(db, 'couple_photos', 'photos');
+      const snapshot = await getDoc(photosRef);
+      
+      if (snapshot.exists()) {
+        setPhotos(snapshot.data().photos || []);
+      } else {
+        setPhotos([]);
+      }
+    } catch (error) {
+      console.error('Erreur lors du chargement des photos:', error);
+      setPhotos([]);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function savePhotos(newPhotos) {
+    try {
+      const photosRef = doc(db, 'couple_photos', 'photos');
+      await setDoc(photosRef, { photos: newPhotos }, { merge: true });
+    } catch (error) {
+      console.error('Erreur lors de la sauvegarde des photos:', error);
+    }
+  }
 
   // Auto-advance every hour
   useEffect(() => {
@@ -44,20 +67,27 @@ export default function PhotoSlideshow() {
     if (!file) return;
     setUploading(true);
     try {
-      const { file_url } = await db.integrations.Core.UploadFile({ file });
-      setPhotos(prev => [...prev, file_url]);
-    } finally {
+      const reader = new FileReader();
+      reader.onload = async (event) => {
+        const base64 = event.target.result;
+        const newPhotos = [...photos, base64];
+        setPhotos(newPhotos);
+        await savePhotos(newPhotos);
+        setUploading(false);
+        setShowModal(false);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+      };
+      reader.readAsDataURL(file);
+    } catch (error) {
+      console.error('Erreur lors du chargement de l\'image:', error);
       setUploading(false);
-      setShowModal(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   }
 
   function removePhoto(index) {
-    setPhotos(prev => {
-      const next = prev.filter((_, i) => i !== index);
-      return next;
-    });
+    const newPhotos = photos.filter((_, i) => i !== index);
+    setPhotos(newPhotos);
+    savePhotos(newPhotos);
     setCurrentIndex(0);
   }
 

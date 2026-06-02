@@ -1,26 +1,48 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { Plus, X, ImagePlus } from 'lucide-react';
+import { db } from '@/lib/firebaseConfig';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 
 export default function PhotoGallery() {
-  const [photos, setPhotos] = useState(() => {
-    try {
-      const saved = localStorage.getItem('couple_photos');
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-  const [showModal, setShowModal] = useState(false);
+  const [photos, setPhotos] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [uploadingIndex, setUploadingIndex] = useState(null);
   const fileInputRef = useRef(null);
   const [pendingPhotoIndex, setPendingPhotoIndex] = useState(null);
 
-  // Save to localStorage whenever photos change
+  // Load photos from Firestore on mount
   useEffect(() => {
-    localStorage.setItem('couple_photos', JSON.stringify(photos));
-  }, [photos]);
+    loadPhotos();
+  }, []);
+
+  async function loadPhotos() {
+    try {
+      const photosRef = doc(db, 'couple_photos', 'photos');
+      const snapshot = await getDoc(photosRef);
+      
+      if (snapshot.exists()) {
+        setPhotos(snapshot.data().photos || []);
+      } else {
+        setPhotos([]);
+      }
+    } catch (error) {
+      console.error('Erreur lors du chargement des photos:', error);
+      setPhotos([]);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function savePhotos(newPhotos) {
+    try {
+      const photosRef = doc(db, 'couple_photos', 'photos');
+      await setDoc(photosRef, { photos: newPhotos }, { merge: true });
+    } catch (error) {
+      console.error('Erreur lors de la sauvegarde des photos:', error);
+    }
+  }
 
   // Display exactly 3 photo slots
   const displayPhotos = Array(3)
@@ -35,19 +57,20 @@ export default function PhotoGallery() {
     setUploadingIndex(pendingPhotoIndex);
 
     try {
-      // Convert image to base64 for local storage
       const reader = new FileReader();
-      reader.onload = (event) => {
+      reader.onload = async (event) => {
         const base64 = event.target.result;
-        setPhotos((prev) => {
-          const newPhotos = [...prev];
-          if (pendingPhotoIndex >= prev.length) {
-            newPhotos.push(base64);
-          } else {
-            newPhotos[pendingPhotoIndex] = base64;
-          }
-          return newPhotos;
-        });
+        
+        const newPhotos = [...photos];
+        if (pendingPhotoIndex >= photos.length) {
+          newPhotos.push(base64);
+        } else {
+          newPhotos[pendingPhotoIndex] = base64;
+        }
+        
+        setPhotos(newPhotos);
+        await savePhotos(newPhotos);
+        
         setUploading(false);
         setUploadingIndex(null);
         setPendingPhotoIndex(null);
@@ -67,12 +90,11 @@ export default function PhotoGallery() {
     fileInputRef.current?.click();
   }
 
-  function removePhoto(index) {
-    setPhotos((prev) => {
-      const next = [...prev];
-      next.splice(index, 1);
-      return next;
-    });
+  async function removePhoto(index) {
+    const newPhotos = [...photos];
+    newPhotos.splice(index, 1);
+    setPhotos(newPhotos);
+    await savePhotos(newPhotos);
   }
 
   const containerVariants = {
@@ -101,6 +123,10 @@ export default function PhotoGallery() {
     'h-40 sm:h-48 md:h-56 lg:h-64',
     'h-32 sm:h-40 md:h-48 lg:h-56',
   ];
+
+  if (loading) {
+    return <div className="text-center mt-8 text-muted-foreground">Chargement des photos...</div>;
+  }
 
   return (
     <>
